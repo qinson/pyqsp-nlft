@@ -1,0 +1,42 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pyqsp-nlft"
+version = "0.2.1"
+description = "QSP phase solving engine: SU(2) NLFT + Bessel initialization + L-BFGS refinement + Prony direct factorization (companion to QSP_NLFT_v2 paper)"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "QSP_NLFT_v2 team" }]
+keywords = ["quantum", "qsp", "qsvt", "nlft", "phase-factors", "hamiltonian-simulation"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Scientific/Engineering :: Mathematics",
+]
+
+dependencies = [
+    "numpy>=1.24",
+    "scipy>=1.10",
+]
+
+[project.urls]
+Homepage = "https://github.com/qinson/pyqsp-nlft"
+Repository = "https://github.com/qinson/pyqsp-nlft"
+Issues = "https://github.com/qinson/pyqsp-nlft/issues"
+
+[project.optional-dependencies]
+test = ["pytest>=7"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

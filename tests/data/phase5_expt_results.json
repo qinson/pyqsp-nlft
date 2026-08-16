@@ -1,0 +1,222 @@
+{
+  "experiment_A": [
+    {
+      "tau": 0.5,
+      "d": 128,
+      "parity": "even",
+      "max_error": NaN,
+      "unitarity": NaN,
+      "time_s": 0.191,
+      "success": false
+    },
+    {
+      "tau": 0.5,
+      "d": 160,
+      "parity": "even",
+      "max_error": NaN,
+      "unitarity": NaN,
+      "time_s": 0.265,
+      "success": false
+    },
+    {
+      "tau": 0.5,
+      "d": 192,
+      "parity": "even",
+      "max_error": NaN,
+      "unitarity": NaN,
+      "time_s": 0.371,
+      "success": false
+    },
+    {
+      "tau": 0.5,
+      "d": 224,
+      "parity": "even",
+      "max_error": NaN,
+      "unitarity": NaN,
+      "time_s": 0.458,
+      "success": false
+    },
+    {
+      "tau": 0.5,
+      "d": 256,
+      "parity": "even",
+      "max_error": NaN,
+      "unitarity": NaN,
+      "time_s": 0.561,
+      "success": false
+    },
+    {
+      "tau": 1.0,
+      "d": 128,
+      "parity": "even",
+      "max_error": NaN,
+      "unitarity": NaN,
+      "time_s": 0.18,
+      "success": false
+    },
+    {
+      "tau": 1.0,
+      "d": 160,
+      "parity": "even",
+      "max_error": NaN,
+      "unitarity": NaN,
+      "time_s": 0.259,
+      "success": false
+    },
+    {
+      "tau": 1.0,
+      "d": 192,
+      "parity": "even",
+      "max_error": NaN,
+      "unitarity": NaN,
+      "time_s": 0.372,
+      "success": false
+    },
+    {
+      "tau": 1.0,
+      "d": 224,
+      "parity": "even",
+      "max_error": NaN,
+      "unitarity": NaN,
+      "time_s": 0.456,
+      "success": false
+    },
+    {
+      "tau": 1.0,
+      "d": 256,
+      "parity": "even",
+      "max_error": NaN,
+      "unitarity": NaN,
+      "time_s": 0.557,
+      "success": false
+    }
+  ],
+  "experiment_B": [
+    {
+      "tau": 3.0,
+      "n": 8,
+      "init": "random",
+      "loss": 0.008057121687213429,
+      "time_s": 0.318
+    },
+    {
+      "tau": 3.0,
+      "n": 8,
+      "init": "bessel",
+      "loss": 0.008057121790980098,
+      "time_s": 0.312
+    },
+    {
+      "tau": 3.0,
+      "n": 8,
+      "init": "bessel+norm",
+      "loss": 0.008057121756454478,
+      "time_s": 0.366
+    },
+    {
+      "tau": 3.0,
+      "n": 12,
+      "init": "random",
+      "loss": 0.0015285727457547197,
+      "time_s": 1.781
+    },
+    {
+      "tau": 3.0,
+      "n": 12,
+      "init": "bessel",
+      "loss": 0.001528572325888266,
+      "time_s": 1.27
+    },
+    {
+      "tau": 3.0,
+      "n": 12,
+      "init": "bessel+norm",
+      "loss": 0.0015287031910954723,
+      "time_s": 1.338
+    },
+    {
+      "tau": 3.0,
+      "n": 16,
+      "init": "random",
+      "loss": 0.0007375876318130996,
+      "time_s": 5.547
+    },
+    {
+      "tau": 3.0,
+      "n": 16,
+      "init": "bessel",
+      "loss": 0.0007689882110982444,
+      "time_s": 2.941
+    },
+    {
+      "tau": 3.0,
+      "n": 16,
+      "init": "bessel+norm",
+      "loss": 0.0007375902223899218,
+      "time_s": 2.605
+    },
+    {
+      "tau": 5.0,
+      "n": 8,
+      "init": "random",
+      "loss": 0.041339526562309575,
+      "time_s": 0.338
+    },
+    {
+      "tau": 5.0,
+      "n": 8,
+      "init": "bessel",
+      "loss": 0.04417481303754999,
+      "time_s": 0.373
+    },
+    {
+      "tau": 5.0,
+      "n": 8,
+      "init": "bessel+norm",
+      "loss": 0.04417481336313485,
+      "time_s": 0.28
+    },
+    {
+      "tau": 5.0,
+      "n": 12,
+      "init": "random",
+      "loss": 0.014101671915034088,
+      "time_s": 1.651
+    },
+    {
+      "tau": 5.0,
+      "n": 12,
+      "init": "bessel",
+      "loss": 0.014101672304703708,
+      "time_s": 0.77
+    },
+    {
+      "tau": 5.0,
+      "n": 12,
+      "init": "bessel+norm",
+      "loss": 0.014101672212641234,
+      "time_s": 0.727
+    },
+    {
+      "tau": 5.0,
+      "n": 16,
+      "init": "random",
+      "loss": 0.0086733157987027,
+      "time_s": 4.525
+    },
+    {
+      "tau": 5.0,
+      "n": 16,
+      "init": "bessel",
+      "loss": 0.00867331546305677,
+      "time_s": 5.162
+    },
+    {
+      "tau": 5.0,
+      "n": 16,
+      "init": "bessel+norm",
+      "loss": 0.00867331566918036,
+      "time_s": 4.784
+    }
+  ]
+}
