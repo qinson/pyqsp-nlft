@@ -1,5 +1,7 @@
 # pyqsp-nlft
 
+[![CI](https://github.com/qinson/pyqsp-nlft/actions/workflows/ci.yml/badge.svg)](https://github.com/qinson/pyqsp-nlft/actions/workflows/ci.yml)
+
 **QSP phase solving engine** — companion code of the QSP_NLFT_v2 paper.
 
 Turn the hardest step of quantum algorithm design — QSP phase solving —
