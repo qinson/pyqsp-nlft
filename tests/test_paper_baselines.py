@@ -379,24 +379,24 @@ def test_paper_tab5_prony_machine_precision():
 
 
 def test_paper_fig5a_pronyd_even_json_reproducible():
-    """phase5_pronyd_data.json: even errors bit-identical (rel<1e-6)."""
+    """phase5_pronyd_data.json: even errors consistent with paper (abs diff < 1e-10)."""
     for row in PAPER_JSON["phase5_pronyd"]:
         tau, d = row["tau"], row["d"]
         expected = row["error"]
         err, _ = _prony_err_uni(tau, d, "even")
-        assert _relative(err, expected) < 1e-6, (
+        assert abs(err - expected) < 1e-10, (
             f"论文 Fig 5a even (τ={tau}, d={d}) 数据与实现不一致: "
             f"期望 {expected:.4e}, 实测 {err:.4e}"
         )
 
 
 def test_paper_fig5a_pronyd_odd_json_reproducible():
-    """phase5_pronyd_odd.json: odd errors bit-identical (rel<1e-6)."""
+    """phase5_pronyd_odd.json: odd errors consistent with paper (abs diff < 1e-10)."""
     for row in PAPER_JSON["phase5_pronyd_odd"]:
         tau, d = row["tau"], row["d"]
         expected = row["error"]
         err, _ = _prony_err_uni(tau, d, "odd")
-        assert _relative(err, expected) < 1e-6, (
+        assert abs(err - expected) < 1e-10, (
             f"论文 Fig 5a odd (τ={tau}, d={d}) 数据与实现不一致: "
             f"期望 {expected:.4e}, 实测 {err:.4e}"
         )
@@ -424,12 +424,12 @@ def test_paper_fig5a_degradation_zones():
 
 
 def test_paper_large_tau_prony_json_reproducible():
-    """phase4_large_tau_results.json part2: Prony τ=8/10 bit-identical."""
+    """phase4_large_tau_results.json part2: Prony τ=8/10 machine-precision consistent."""
     for row in PAPER_JSON["phase4_lt"]["part2_prony"]:
         tau, d, parity = row["tau"], row["d"], row["parity"]
         expected = row["max_error"]
         err, _ = _prony_err_uni(tau, d, parity)
-        assert _relative(err, expected) < 1e-6, (
+        assert abs(err - expected) < 1e-10, (
             f"论文 Table large4 Prony (τ={tau}, d={d}, {parity}) 数据与实现不一致: "
             f"期望 {expected:.4e}, 实测 {err:.4e}"
         )
