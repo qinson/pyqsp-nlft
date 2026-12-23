@@ -11,8 +11,8 @@
 | 参数 | 类型 | 默认 | 说明 |
 |------|------|------|------|
 | `target` | `str \| callable \| array_like` | `'hamiltonian'` | 内置目标名（见 `list_targets()`）、自定义函数 `f(x)`（或 `domain='unit_circle'` 时的 `f(z)`）、或一维系数数组（QSP 用实 Chebyshev 系数，GQSP 用复多项式系数） |
-| `degree` | `int \| None` | `None` | 多项式阶数 `d`。传系数数组时默认 `len(target)-1`（显式传入时必须一致）；否则奇目标（`'inversion'`, `'sign'`）默认 `9`，其余默认 `8`。<br>⚠️ **长度语义**：`'inlfft'`, `'prony'`, `'gqsp'` 返回长度 **`d+1`**；`'bessel_lbfgs'` 返回长度 **`d`**（与 `nlft_init(tau, d)` 一致） |
-| `method` | `str` | `'inlfft'` | `'inlfft'`（P5 默认）、`'prony'`（P4）、`'bessel_lbfgs'`（P2+P3，仅 `'hamiltonian'`）、`'gqsp'`（P5 复数/混奇偶） |
+| `degree` | `int \| None` | `None` | 多项式阶数 `d`。传系数数组时默认 `len(target)-1`（显式传入时必须一致）；否则奇目标（`'inversion'`, `'sign'`）默认 `9`，其余默认 `8`。<br>⚠️ **长度语义**：`'inlfft'`, `'prony'`, `'sym_lbfgs'`, `'gqsp'` 返回长度 **`d+1`**；`'bessel_lbfgs'` 返回长度 **`d`**（与 `nlft_init(tau, d)` 一致） |
+| `method` | `str` | `'inlfft'` | `'inlfft'`（P5 默认）、`'prony'`（P4）、`'bessel_lbfgs'`（P2+P3，仅 `'hamiltonian'`）、`'sym_lbfgs'`（P3 对称降维伴随 L-BFGS）、`'gqsp'`（P5 复数/混奇偶） |
 | `tau` | `float \| None` | `None` | 哈密顿量演化时间参数（`target='hamiltonian'` 时必填） |
 
 #### 内置目标及参数（`list_targets()`）
@@ -44,7 +44,15 @@
   - > 对于非 `'hamiltonian'` 的奇目标，`find_phases` 会自动对传入 `ying2022_phases` 的系数取负，以抵消其内部 `phi[0] += pi` 导致的符号翻转，保证响应一致为 `+target / scale`。
 - **`method='bessel_lbfgs'`**（仅 `target='hamiltonian'`）：
   - `normalized=False`（`τ>=5` 建议 `True`）
-  - `maxiter=4000`, `ftol=1e-15`
+  - `maxiter=4000`, `ftol=1e-15`, `gtol=1e-12`
+  - `use_grad=True`（默认启用 $O(n \cdot N_x)$ 精确伴随解析梯度；`False` 退回有限差分）
+  - `symmetric=False`（`True` 时对称降维优化一半参数）
+  - `return_info=False`
+- **`method='sym_lbfgs'`**：
+  - `parity=None`, `phi0=None`（可传完整长度 `d+1` 或缩减长度 `d//2+1`；默认使用线性化对称 NLFT 初值）
+  - `scale=None`（默认自动 `max(1, ‖a‖∞/0.99)`；近全相干平顶目标如高幅 `sign` 可传更大 `scale`、`phi0=qsp_phases_inlfft(...)` 热启动或直接用 `'inlfft'`）
+  - `n_pts=None`（默认 `(0, π/2)` 上取 `d//2+1` 个 Chebyshev 角度节点）
+  - `maxiter=1000`, `gtol=1e-13`, `maxcor=20`
   - `return_info=False`
 - **`method='gqsp'`**：
   - `scale=None`（默认自动 `max(1, ‖P‖∞/0.99)`）
@@ -55,9 +63,9 @@
 
 #### 返回值与统一 `scale` 语义
 
-- QSP 方法（`'inlfft'`, `'prony'`, `'bessel_lbfgs'`）：返回 `phi`（或 `(phi, info)`）。
+- QSP 方法（`'inlfft'`, `'prony'`, `'bessel_lbfgs'`, `'sym_lbfgs'`）：返回 `phi`（或 `(phi, info)`）。
 - GQSP 方法（`'gqsp'`）：返回 `(psi, phi)`（或 `((psi, phi), info)`）。
-- 所有直接分解方法（`'inlfft'`, `'prony'`, `'gqsp'`）的 `info['scale']` 统一为**除数语义**：电路实现 `target / info['scale']`。GQSP 的 `info` 同时包含 `effective_scale = 1 / scale` 与 `shift_k`。
+- 所有直接分解方法（`'inlfft'`, `'prony'`, `'gqsp'`）与 `'sym_lbfgs'` 的 `info['scale']` 统一为**除数语义**：电路实现 `target / info['scale']`。GQSP 的 `info` 同时包含 `effective_scale = 1 / scale` 与 `shift_k`。
 
 ---
 
@@ -82,17 +90,26 @@ SU(2) NLFT 正变换（$O(n^2)$ 向量化）：`γ -> (a*(z), b(z))`（`z^0..z^{
 
 ---
 
-## P3 L-BFGS 精调（`qspnlft.optimize`）
+## P3 伴随解析梯度 L-BFGS 与对称 QSP（`qspnlft.optimize`）
 
-### `optimize_phases(phi0, tau, maxiter=4000, ftol=1e-15, n_pts=100)`
-从初值出发做 L-BFGS-B 精调，返回字典：
-`{'phi': ndarray, 'loss': float, 'nit': int, 'time_s': float, 'success': bool}`。
+### `optimize_phases(phi0, tau, maxiter=4000, ftol=1e-15, n_pts=100, *, use_grad=True, symmetric=False, gtol=1e-12)`
+从初值出发做 L-BFGS-B 精调（默认启用精确 $O(n \cdot N_x)$ 伴随解析梯度），返回字典：
+`{'phi': ndarray, 'loss': float, 'nit': int, 'nfev': int, 'time_s': float, 'success': bool}`。
 
 ### `run_optimization(tau, n, init_fn, n_trials=5, max_time=30.0, **kwargs)`
-多次启动优化，返回 `(best_loss, best_phi, total_time)`。
+多次启动优化（支持 `use_grad=True`, `symmetric=False`, `maxiter`, `ftol`, `gtol`），返回 `(best_loss, best_phi, total_time)`。
 
-### `loss_function(phi, tau, x_pts)` / `cheb_nodes_first_kind(nx)` / `qsp_response(phi, x)`
-MSE 损失、第一类 Chebyshev 节点与响应求值（默认 `W_t` 约定，与论文 Table II/III 的 `W_x` 约定差异见 `README.md`）。
+### `optimize_symmetric_phases(target, degree=None, *, parity=None, phi0=None, scale=None, n_pts=None, maxiter=1000, gtol=1e-13, maxcor=20, **target_kwargs)`
+对称 QSP 降维伴随 L-BFGS-B（仅优化 `d // 2 + 1` 个参数，节点位于 `(0, π/2)`），返回：
+`{'phi', 'loss', 'max_err', 'nit', 'nfev', 'time_s', 'success', 'scale', 'parity', 'target', 'degree'}`。
+
+### 解析梯度与对称 QSP 辅助函数
+- `qsp_response_and_jacobian(phi, t)`：单次前向+反向伴随返回 `(resp, jac)`（`jac` 形状 `(N, n)`）。
+- `loss_and_grad(phi, tau, x_pts, *, target_vals=None, mode='mse')`：返回 `(loss, grad)`（支持 `'mse'` / `'half_sse'`）。
+- `pack_symmetric_phases(phi)` / `unpack_symmetric_phases(phi_red, n)`：对称相位压缩与展开。
+- `symmetric_loss_and_grad(phi_red, n, t_pts, target_vals, *, mode='mse')`：对称降维损失与折叠梯度。
+- `symmetric_qsp_init(cheb_coeffs_or_n, parity=None)`：传整数 `n` 返回 Dong et al. (2021) 固定初值 `[π/4, 0, …, 0, π/4]`；传 Chebyshev 系数数组返回一阶线性化对称 NLFT 初值。
+- `loss_function(phi, tau, x_pts)` / `cheb_nodes_first_kind(nx)` / `qsp_response(phi, x)`：保留导出（`qsp_response` 已复用向量化 `qsp_response_fast`；默认 `W_t` 约定差异见 `README.md`）。
 
 ---
 
