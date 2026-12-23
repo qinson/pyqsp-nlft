@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from . import nlft, init, optimize, prony, targets, verify  # noqa: F401
+from . import nlft, init, optimize, prony, targets, verify, inlfft  # noqa: F401
 from .nlft import (
     nlft_forward,
     inverse_nlft,
@@ -52,6 +52,16 @@ from .prony import (
     verify_phases,
 )
 from .verify import verify_qsp_phases
+from .inlfft import (
+    nlft_forward_fast,
+    inverse_nlft_fast,
+    weiss_complementary,
+    qsp_response_fast,
+    qsp_phases_inlfft,
+    gqsp_phases_inlfft,
+    gqsp_response,
+    gqsp_hamiltonian_phases,
+)
 
 __version__ = "0.2.1"
 
@@ -86,6 +96,15 @@ __all__ = [
     "ying2022_phases",
     "verify_phases",
     "verify_qsp_phases",
+    # INLFFT (Weiss FFT + divide-and-conquer inverse NLFT)
+    "nlft_forward_fast",
+    "inverse_nlft_fast",
+    "weiss_complementary",
+    "qsp_response_fast",
+    "qsp_phases_inlfft",
+    "gqsp_phases_inlfft",
+    "gqsp_response",
+    "gqsp_hamiltonian_phases",
     "__version__",
 ]
 
@@ -116,11 +135,14 @@ def find_phases(target="hamiltonian", degree=8, method="prony", tau=None, **kwar
            while ``nlft_init(tau, 8)`` returns 8; for
            ``method='bessel_lbfgs'`` the degree is used directly as the
            number of phases and the result has length ``degree``.
-    method : {'prony', 'bessel_lbfgs'}, default 'prony'
+    method : {'prony', 'bessel_lbfgs', 'inlfft'}, default 'prony'
         ``'prony'``        — Ying2022 direct factorization (P4), with
                              optional ``eps`` regularization fallback.
         ``'bessel_lbfgs'`` — Bessel/NLFT-guided init (P2) + L-BFGS
                              refinement (P3).
+        ``'inlfft'``       — Weiss FFT complementary polynomial +
+                             divide-and-conquer INLFFT (arXiv:2505.12615v2),
+                             O(d log^2 d) and stable for d >> 1000.
     tau : float or None, default None
         Hamiltonian simulation time.  Required (a ``ValueError`` is
         raised if omitted).  ``tau = t * ||H||`` for simulating
@@ -133,9 +155,12 @@ def find_phases(target="hamiltonian", degree=8, method="prony", tau=None, **kwar
                  ``eps`` (regularization for large d).
         Bessel:  ``normalized`` (bool, default False — use
                  ``nlft_init_normalized``), ``maxiter``, ``ftol``.
+        INLFFT:  ``parity`` ('even'|'odd', default 'even'), ``scale``
+                 (default None -> auto ``max(1, ||a||_inf/0.99)``),
+                 ``tol`` (Weiss FFT tail-norm tolerance, default 1e-13).
     return_info : bool, default False
         If True, return ``(phi, info)`` where ``info`` contains the
-        ``'scale'`` (for Prony), ``'parity'`` and any extra diagnostics.
+        ``'scale'`` (for Prony/INLFFT), ``'parity'`` and extra diagnostics.
 
     Returns
     -------
@@ -149,10 +174,12 @@ def find_phases(target="hamiltonian", degree=8, method="prony", tau=None, **kwar
     -----
     For ``method='prony'``, the returned phases approximate the *scaled*
     target ``a(x)/scale`` with ``scale = max(1, ||a||_inf / 0.30)``
-    (Ying 2022 stability condition ``||a||_inf <= 1/3``).  Use
-    ``return_info=True`` to retrieve the scale.  For
-    ``method='bessel_lbfgs'`` the phases approximate the full target
-    ``cos(tau sin theta)`` directly (no scaling).
+    (Ying 2022 stability condition ``||a||_inf <= 1/3``).  For
+    ``method='inlfft'``, ``scale = max(1, ||a||_inf / 0.99)`` suffices
+    and the returned symmetric phases approximate ``cos(tau cos t)/scale``
+    (even) or ``+sin(tau cos t)/scale`` (odd).  Use ``return_info=True``
+    to retrieve the scale.  For ``method='bessel_lbfgs'`` the phases
+    approximate the full target ``cos(tau sin theta)`` directly.
 
     Raises
     ------
@@ -174,9 +201,11 @@ def find_phases(target="hamiltonian", degree=8, method="prony", tau=None, **kwar
         phi, info = _find_phases_prony(tau, degree, **kwargs)
     elif method == "bessel_lbfgs":
         phi, info = _find_phases_bessel_lbfgs(tau, degree, **kwargs)
+    elif method == "inlfft":
+        phi, info = _find_phases_inlfft(tau, degree, **kwargs)
     else:
         raise ValueError(
-            f"Unknown method {method!r}; choose 'prony' or 'bessel_lbfgs'."
+            f"Unknown method {method!r}; choose 'prony', 'bessel_lbfgs', or 'inlfft'."
         )
     if return_info:
         return phi, info
@@ -199,6 +228,46 @@ def _find_phases_prony(tau, degree, parity="even", seed=42, scale=None, eps=None
     ca_scaled = ca / scale
     phi, info = ying2022_phases(ca_scaled, d, seed=seed, parity=parity, eps=eps)
     return np.asarray(phi, dtype=float), {"scale": float(scale), "parity": parity}
+
+
+def _find_phases_inlfft(tau, degree, parity="even", scale=None, tol=1e-13):
+    d = degree
+    if parity not in ("even", "odd"):
+        raise ValueError(f"parity must be 'even' or 'odd', got {parity!r}.")
+    if (parity == "odd") != (d % 2 == 1):
+        raise ValueError(
+            f"parity={parity} requires degree {'odd' if parity == 'odd' else 'even'} "
+            f"(got d={d})."
+        )
+    # Build true cos-basis Chebyshev coefficients on [0, 2*pi) so odd parity
+    # matches +sin(tau * cos(t)) without the -pi shift sign flip in prony.target_cheb.
+    n_pts = max(16 * d, 512)
+    theta = np.linspace(0.0, 2.0 * np.pi, n_pts, endpoint=False)
+    ft = np.cos(tau * np.cos(theta)) if parity == "even" else np.sin(tau * np.cos(theta))
+    c = 2.0 * (np.fft.fft(ft).real / n_pts)
+    c[0] *= 0.5
+    ca = c[: d + 1].copy()
+    if parity == "even":
+        ca[1::2] = 0.0
+    else:
+        ca[0::2] = 0.0
+
+    if scale is None:
+        n_eval = max(16 * d, 2048)
+        n_fft = 1 << (n_eval - 1).bit_length()
+        # a(t) = ca[0] + sum_{k=1}^d (ca[k]/2)*(e^{ikt} + e^{-ikt})
+        sym_freq = np.zeros(n_fft, dtype=complex)
+        sym_freq[0] = ca[0]
+        if d >= 1:
+            half = 0.5 * ca[1:]
+            sym_freq[1 : d + 1] = half
+            sym_freq[n_fft - d :] = half[::-1]
+        a_vals = (np.fft.ifft(sym_freq) * n_fft).real
+        a_norm = float(np.max(np.abs(a_vals)))
+        scale = max(1.0, a_norm / 0.99)
+
+    phi, info = qsp_phases_inlfft(ca / scale, parity=parity, tol=tol, return_info=True)
+    return np.asarray(phi, dtype=float), {"scale": float(scale), **info}
 
 
 def _find_phases_bessel_lbfgs(tau, degree, normalized=False, maxiter=4000, ftol=1e-15):
