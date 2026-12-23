@@ -73,11 +73,13 @@ for `bessel_lbfgs`). For `method="gqsp"`, `find_phases` returns `(psi, phi)` for
 |---|--------|------|--------|
 | P1 | `qspnlft.nlft` | SU(2) NLFT forward/inverse (layer stripping) | machine precision (~1e-16 roundtrip, real & complex) |
 | P2 | `qspnlft.init` | Bessel-guided init `phi_k = 2 arctan(J_k(tau))` (naive + normalized) | paper: 2.7–15.4x speedup vs 5 random restarts |
-| P3 | `qspnlft.optimize` | L-BFGS second-order refinement with iteration/time stats | converges in 4–5 iterations |
+| P3 | `qspnlft.optimize` | Exact $O(n \cdot N_x)$ adjoint L-BFGS + symmetric QSP reduction (`sym_lbfgs`) | 3.8x–20.3x faster than FD (up to `n=48`); `d=128` symmetric in ~0.78 s |
 | P4 | `qspnlft.prony` | Prony direct factorization (Ying 2022, even/odd parity) + regularized fallback | d <= 96: 1e-13..1e-15 |
 | P5 | `qspnlft.inlfft` | Weiss FFT complementary polynomial + divide-and-conquer INLFFT (QSP & GQSP) | d up to 4096+: ~1e-13..1e-15 in < 0.31 s |
 | — | `qspnlft.targets` | General QSVT target library (`hamiltonian`, `inversion`, `sign`, `filter`, `gibbs`, `gaussian`, callables, coeffs) | ready |
 | — | `qspnlft.verify` | Vectorized unitarity + QSP/GQSP response verifiers | ready |
+
+> **Adjoint gradient & symmetric QSP benchmark** (`python3 benchmarks/bench_optimize_adjoint.py`): replacing finite differences with the exact reverse-mode adjoint gradient speeds up `optimize_phases` by **3.8x** (`tau=0.5, n=8`) to **20.3x** (`tau=10.0, n=48`: `6.50 s → 0.32 s`). `method="sym_lbfgs"` (`optimize_symmetric_phases`) optimizes only `d // 2 + 1` phases with a linearized NLFT start (`cos(40x), d=128`: `776 ms, max_err=3.55e-14`).
 
 ## Benchmark: Prony vs Weiss FFT + INLFFT / GQSP
 

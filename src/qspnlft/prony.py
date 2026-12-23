@@ -83,25 +83,19 @@ __all__ = [
 # ----------------------------------------------------------------------
 def qsp_response_ying(phi, t):
     """``U_11(t)`` with ``U = RZ(phi0) W(t) RZ(phi1) ... W(t) RZ(phid)``."""
-    t = np.atleast_1d(t)
-    # U is a 2x2 matrix-valued function of t
-    U = np.zeros((2, 2, len(t)), dtype=complex)
-    U[0, 0] = np.exp(1j * phi[0])
-    U[1, 1] = np.exp(-1j * phi[0])
+    phi = np.asarray(phi, dtype=float)
+    t_arr = np.atleast_1d(np.asarray(t, dtype=float))
+    ct = np.cos(t_arr)
+    ist = 1j * np.sin(t_arr)
+    u00 = np.full(t_arr.shape, np.exp(1j * phi[0]), dtype=complex)
+    u01 = np.zeros(t_arr.shape, dtype=complex)
     for k in range(1, len(phi)):
-        # W(t)
-        W = np.zeros((2, 2, len(t)), dtype=complex)
-        W[0, 0] = np.cos(t)
-        W[1, 1] = np.cos(t)
-        W[0, 1] = 1j * np.sin(t)
-        W[1, 0] = 1j * np.sin(t)
-        U = np.einsum("ab...,bc...->ac...", U, W)
-        # RZ(phi[k])
-        R = np.zeros((2, 2, len(t)), dtype=complex)
-        R[0, 0] = np.exp(1j * phi[k])
-        R[1, 1] = np.exp(-1j * phi[k])
-        U = np.einsum("ab...,bc...->ac...", U, R)
-    return U[0, 0]
+        w00 = u00 * ct + u01 * ist
+        w01 = u00 * ist + u01 * ct
+        ep = np.exp(1j * phi[k])
+        u00 = w00 * ep
+        u01 = w01 * np.conj(ep)
+    return u00
 
 
 # ----------------------------------------------------------------------
@@ -224,7 +218,7 @@ def prony_charpoly(ghat, d, parity="even"):
         l = 2 * d + 2      # rows
         nc = 2 * d + 1     # cols = degree 2d + 1 coefficients
         s = np.array([ghat[-(k + 1)] for k in range(l + nc - 1)])
-        H = np.array([[s[i + j] for j in range(nc)] for i in range(l)])
+        H = s[np.arange(l)[:, None] + np.arange(nc)]
         _, _, vh = np.linalg.svd(H)
         m = vh.conj()[-1]
         return m / m[-1]
@@ -233,7 +227,7 @@ def prony_charpoly(ghat, d, parity="even"):
         nc = d + 1
         # even negative freqs only: s_k = ghat[-(2(k+1))]
         s = np.array([ghat[-(2 * (k + 1))] for k in range(l + nc - 1)])
-        H = np.array([[s[i + j] for j in range(nc)] for i in range(l)])
+        H = s[np.arange(l)[:, None] + np.arange(nc)]
         _, _, vh = np.linalg.svd(H)
         n = vh.conj()[-1]
         return n / n[-1]
@@ -263,7 +257,7 @@ def prony_charpoly_reg(ghat, d, parity, eps):
     else:
         l, nc = d + 2, d + 1
         s = np.array([ghat[-(2 * (k + 1))] for k in range(l + nc - 1)])
-    H = np.array([[s[i + j] for j in range(nc)] for i in range(l)])
+    H = s[np.arange(l)[:, None] + np.arange(nc)]
     # regularized normal matrix (smallest eigenvector of eps*I + H^T H)
     A = eps * np.eye(nc) + H.conj().T @ H
     w, V = np.linalg.eigh(A)
@@ -308,7 +302,7 @@ def build_pr(ca, b_coeffs, m, d, n_alpha_pts=4096, parity="even"):
     a_t = eval_target(ca, t, parity)
     b_t = eval_trig(b_coeffs, t, parity)
     num = 1.0 - a_t**2 - b_t**2
-    e_t = sum(e[k + d] * z**k for k in range(-d, d + 1))
+    e_t = (z ** (-d)) * np.polyval(e[::-1], z)
     den = np.abs(e_t) ** 2
     alpha = np.mean(num / den)
     sqrt_alpha = np.sqrt(max(alpha.real, 1e-12))
@@ -352,11 +346,15 @@ def layer_stripping_ying(p, r, d):
     (``phi_d`` is peeled first, reversed at the end).
     """
     phi = np.zeros(d + 1)
+    p_pad = np.zeros(2 * d + 3, dtype=complex)
+    r_pad = np.zeros(2 * d + 3, dtype=complex)
+    p_pad[1:-1] = p
+    r_pad[1:-1] = r
     # work on copies with current degree n
     for n in range(d, -1, -1):
         # leading coeffs: degree n
-        p_n = p[n + d]      # index (n)+d
-        r_n = r[n + d]
+        p_n = p_pad[n + d + 1]
+        r_n = r_pad[n + d + 1]
         # e^{2i phi_n} = p_n / r_n
         if abs(r_n) > 1e-12:
             phi_n = 0.5 * np.angle(p_n / r_n)
@@ -372,25 +370,19 @@ def layer_stripping_ying(p, r, d):
         # transformation (paper Eq. pr):
         # p_new = e^{-i phi} p cos t + e^{i phi} r (-i sin t)
         # r_new = e^{-i phi} p (-i sin t) + e^{i phi} r cos t
-        # cos t = (z+z^{-1})/2 ; -i sin t = (z^{-1}-z)/2
         em = np.exp(-1j * phi_n)
         ep = np.exp(1j * phi_n)
-        p_new = np.zeros_like(p)
-        r_new = np.zeros_like(r)
-        for k in range(-n, n + 1):
-            idx = k + d
-            # contributions to p_new[k]
-            # p cos t: em * p * (z+z^-1)/2  -> p[k-1]/2 + p[k+1]/2
-            # r (-i sin t): ep * r * (z^-1 - z)/2 -> r[k+1]/2 - r[k-1]/2
-            p_km1 = p[idx - 1] if (k - 1) >= -d else 0.0
-            p_kp1 = p[idx + 1] if (k + 1) <= d else 0.0
-            r_km1 = r[idx - 1] if (k - 1) >= -d else 0.0
-            r_kp1 = r[idx + 1] if (k + 1) <= d else 0.0
-            p_new[idx] = em * (p_km1 + p_kp1) / 2 + ep * (r_kp1 - r_km1) / 2
-            # r_new[k] = em * p * (-i sin t) + ep * r cos t
-            #          = em*(p[k+1]-p[k-1])/2 + ep*(r[k-1]+r[k+1])/2
-            r_new[idx] = em * (p_kp1 - p_km1) / 2 + ep * (r_km1 + r_kp1) / 2
-        p, r = p_new, r_new
+        lo = d - n + 1
+        hi = d + n + 2
+        p_km1 = p_pad[lo - 1 : hi - 1]
+        p_kp1 = p_pad[lo + 1 : hi + 1]
+        r_km1 = r_pad[lo - 1 : hi - 1]
+        r_kp1 = r_pad[lo + 1 : hi + 1]
+        p_new = np.zeros_like(p_pad)
+        r_new = np.zeros_like(r_pad)
+        p_new[lo:hi] = em * (p_km1 + p_kp1) * 0.5 + ep * (r_kp1 - r_km1) * 0.5
+        r_new[lo:hi] = em * (p_kp1 - p_km1) * 0.5 + ep * (r_km1 + r_kp1) * 0.5
+        p_pad, r_pad = p_new, r_new
 
     return phi
 
@@ -466,8 +458,8 @@ def check_unitarity(p, r, d, n_pts=1024):
     """``|p(t)|^2 + |r(t)|^2`` should be 1 on the unit circle."""
     t = np.linspace(0, 2 * np.pi, n_pts, endpoint=False)
     z = np.exp(1j * t)
-    p_t = sum(p[k + d] * z**k for k in range(-d, d + 1))
-    r_t = sum(r[k + d] * z**k for k in range(-d, d + 1))
+    p_t = (z ** (-d)) * np.polyval(p[::-1], z)
+    r_t = (z ** (-d)) * np.polyval(r[::-1], z)
     return np.max(np.abs(np.abs(p_t) ** 2 + np.abs(r_t) ** 2 - 1))
 
 
