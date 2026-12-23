@@ -69,23 +69,27 @@ with `a(t) = Re(U_11(t)) ≈ cos(tau sin theta)`, `theta = arccos x`.
 
 ## Precision statement (must-read)
 
-**Machine precision is declared for real-γ / Bessel scenarios only.**
-For general complex γ (phase-independent layers) the layer-stripping
-inverse is lossy at `~O(|γ|²)`; a `RuntimeWarning` with an estimated
-error magnitude is issued and the `return_info` dict contains
-`{'complex_unstable': True, 'est_error': ...}`.
+After fixing the complex-conjugation mismatch in `nlft_forward` (which
+previously omitted conjugation on reversed updates and returned
+`(conj(a*), b)` instead of `(a*(z), b(z))`), **both real γ and general
+well-conditioned complex γ roundtrip at machine precision** in layer
+stripping. Floating-point instability occurs only when `a*(z)` violates
+the outer condition (zeros inside or near the unit disk, e.g. large
+`||γ||`), affecting real and complex γ alike (per Ni et al.,
+`arXiv:2505.12615v2`, Theorem 5.5). When the measured roundtrip error
+exceeds `1e-8` (or is non-finite), `verify_roundtrip` emits a
+`RuntimeWarning` and sets `{'ill_conditioned': True, 'measured_error': ...}`
+in `return_info`.
 
 | Scenario | Roundtrip accuracy | Boundary / conditions |
 |----------|--------------------|-----------------------|
-| Real γ (any \|γ\|, incl. >1) | 1e-16 .. 1e-19 | ✅ machine precision (standard QSP) |
+| Real γ (well-conditioned / Bessel) | 1e-16 .. 1e-19 | ✅ machine precision (standard QSP) |
 | Bessel γ = J_k(τ), τ ∈ [0.5, 8] (paper core) | 1e-16 .. 1e-19 | ✅ machine precision; validated n ≤ 24 with the explicit-`n` API |
 | Real γ, large n (n = 100) | 2.1e-14 | ✅ machine-precision scale |
-| Complex γ, common phase line (r·e^{iθ}·ones, real·(1+iε)) | ~1e-16 | ✅ machine precision (rare, not promoted) |
-| **General complex γ (independent phases)** | **~1e-2 .. 1e-1 (O(\|γ\|²))** | ⚠️ **lossy — no precision claim**; warning + `est_error` |
+| Complex γ, common phase line (r·e^{iθ}·ones, real·(1+iε)) | ~1e-16 | ✅ machine precision |
+| General complex γ (independent phases, outer `a*(z)`) | ~1e-17 .. 1e-13 | ✅ machine precision after `nlft_forward` conjugation fix |
+| Non-outer / large-norm γ (real or complex, zeros inside/near disk) | > 1e-8 (up to O(1)) | ⚠️ ill-conditioned — `RuntimeWarning` + `ill_conditioned` info |
 | Prony (P4) d ≥ ~128 | ~1e-8 .. 1e-10 | ⚠️ degrades; d ≥ ~176 plain SVD collapses → use `eps=` fallback |
-
-`est_error` is a conservative O(|γ|²) upper bound
-(`min(1, 2·max|γ|²)`), always at or above the measured error.
 
 **Tail-trimming (v0.2.0 behaviour change):** `nlft_forward(gamma)` and
 `inverse_nlft(a, b)` now take an explicit length parameter `n`
@@ -110,12 +114,12 @@ a, b = nlft_forward(gamma, n=n)              # length-preserving
 back = inverse_nlft(a, b, n=n)               # zero-padded to n
 ```
 
-**Phase-lock detection** (`qspnlft.nlft._phase_locked`, exported at
-package level) classifies γ in O(n): all-real / all-zero / common-phase
-line → `True` (machine precision); general complex γ → `False`
-(lossy, warning). See `docs/complex_gamma_diagnosis.md` for the root
-cause, evidence chain, and the Ni et al. (arXiv:2505.12615) fix path
-(milestone M3).
+**Compatibility helpers:** `qspnlft.nlft._phase_locked` and
+`_est_roundtrip_error` remain exported at package level for backward
+compatibility and phase-lock inspection. See
+[docs/literature_survey.md](docs/literature_survey.md) for the 2017–2026
+literature survey, the `nlft_forward` conjugation fix derivation and
+benchmarks, and the Weiss + INLFFT / Half Cholesky roadmap (milestone M3).
 
 ## Stability boundary (must-read)
 

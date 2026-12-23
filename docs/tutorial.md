@@ -86,7 +86,7 @@ print(f"酉性偏差: {check_unitarity(phi_prony):.2e}")
 | 解析初始化 + 精调（论文卖点） | `find_phases("hamiltonian", degree=d, method="bessel_lbfgs", tau=τ)` |
 | 大 τ（τ≥5）归一化初始化 | `find_phases(..., method="bessel_lbfgs", tau=8.0, normalized=True)` |
 | 大阶数（d>96） | `find_phases(..., method="prony", tau=τ)`（d≤160，超界警告） |
-| 复系数目标（GQSP） | 支持有限（复 γ 有损），见 complex_gamma_diagnosis.md |
+| 复 γ NLFT roundtrip（外函数良态） | 已修复共轭不一致，机器精度；见 [literature_survey.md](literature_survey.md) |
 
 ## 6. 下一步
 
@@ -94,4 +94,4 @@ print(f"酉性偏差: {check_unitarity(phi_prony):.2e}")
 - `notebooks/02_hamiltonian_simulation.ipynb`：τ 扫描、精度对比、误差预算选阶
 - `notebooks/03_qiskit_integration.ipynb`：相位 → Qiskit 电路 → 模拟验证
 - [api.md](api.md)：完整 API 参考
-- [complex_gamma_diagnosis.md](complex_gamma_diagnosis.md)：数值边界说明
+- [literature_survey.md](literature_survey.md)：2017–2026 文献调研、复数共轭修复验证与路线图
