@@ -47,24 +47,27 @@ def test_nlft_roundtrip_real():
 
 
 def test_nlft_roundtrip_complex():
-    """Complex coefficients are a KNOWN limitation of the layer-stripping
-    inverse in the original nlft_clean.py: roundtrip is lossy for
-    general complex gamma (only real gamma achieves machine precision,
-    e.g. Bessel J_k(tau) — see test_nlft_final.py: 4.3e-19).
-
-    Since v0.2.0 a RuntimeWarning is issued for such gamma (phase-lock
-    detection); it is suppressed here — the point of this test is to pin
-    the numerical value to the original implementation (verified
-    bit-identical), so future refactors cannot silently change it.
+    """General complex gamma now roundtrips at machine precision after
+    fixing the complex-conjugation mismatch in ``nlft_forward`` (which
+    previously returned ``(conj(a*), b)`` and produced ``8.443e-02``
+    roundtrip error here).
     """
-    gamma = np.array([0.5 + 0.1j, 0.3 - 0.2j, -0.2 + 0.4j, 0.1 - 0.3j])
     import warnings
 
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        err, _ = verify_roundtrip(gamma)
-    # matches original nlft_clean.verify_roundtrip exactly (8.443e-02)
-    assert abs(err - 8.443e-02) < 1e-4, f"behavior drift: {err:.3e}"
+    gamma = np.array([0.5 + 0.1j, 0.3 - 0.2j, -0.2 + 0.4j, 0.1 - 0.3j])
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        err, gamma_rec = verify_roundtrip(gamma)
+    assert len(w) == 0, f"unexpected warning for well-conditioned complex gamma: {w}"
+    assert len(gamma_rec) == len(gamma)
+    assert err < 1e-14, f"complex roundtrip error too large: {err:.2e}"
+
+    a_star, b = nlft_forward(gamma)
+    z = np.exp(1j * np.linspace(0, 2 * np.pi, 512, endpoint=False))
+    a_vals = np.polyval(a_star[::-1], z)
+    b_vals = np.polyval(b[::-1], z)
+    uni_err = np.max(np.abs(np.abs(a_vals) ** 2 + np.abs(b_vals) ** 2 - 1.0))
+    assert uni_err < 1e-14, f"unit-circle unitarity error too large: {uni_err:.2e}"
 
 
 def test_nlft_roundtrip_small():

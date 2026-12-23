@@ -18,24 +18,42 @@ product
 
     Theta_k(z) = [[1, gamma_k z^k], [-conj(gamma_k) z^{-k}, 1]] / sqrt(1+|gamma_k|^2)
 
-The first column of F(z) gives ``(a(z), b(z))``:
+The second column / conjugate first-column pair ``(a*(z), b(z))`` of
+``F(z)`` are both polynomials in non-negative powers of ``z``:
 
-    a(z) = a_0 + a_1 z + ...   (degree <= n-1)
-    b(z) = b_0 + b_1 z + ...   (degree <= n-1)
+    a*(z) = a*_0 + a*_1 z + ...   (degree <= n-1)
+    b(z)  = b_0  + b_1  z + ...   (degree <= n-1)
+
+and satisfy the recursion
+
+    a*_{k+1}(z) = (a*_k(z) - gamma_k z^k b*_k(z)) / sqrt(1+|gamma_k|^2)
+    b_{k+1}(z)  = (b_k(z)  + gamma_k z^k a_k(z))  / sqrt(1+|gamma_k|^2)
+
+where ``f*(z) = conj(f(1/conj(z)))`` reverses and conjugates the polynomial
+coefficients (matching Ni et al., arXiv:2505.12615v2, and arXiv:2612.03446).
 
 Inverse transform
 -----------------
-Layer stripping: at each layer ``k`` recover ``gamma_k = b_0 / a_0``
-(the corrected formula, *not* ``b_0 / conj(a_0)`` — see notes below),
-apply the inverse Blaschke factor, and continue.  This follows
-Tsai et al., Algorithm 3.8 (NLFT layer stripping), and matches
-Ni et al. (arXiv:2505.12615) for stable inverse NLFT.
+Layer stripping: at each layer ``k`` recover ``gamma_k = b_0 / a*_0``
+(the corrected formula, *not* ``b_0 / conj(a*_0)`` — see notes below),
+apply the inverse Blaschke factor ``R_{gamma_k}(a*, b)``, and continue.
+This follows Tsai et al., Algorithm 3.8 (NLFT layer stripping), and
+matches Ni et al. (arXiv:2505.12615v2) for stable inverse NLFT.
 
-Historical correction note
---------------------------
-Early versions used ``gk = b[0] / conj(a[0])`` which breaks the
-forward/inverse consistency.  The corrected, roundtrip-exact version
-uses ``gk = b[0] / a[0]``.
+Historical correction notes
+---------------------------
+1. Early versions used ``gk = b[0] / conj(a[0])`` which breaks the
+   forward/inverse consistency.  The corrected formula uses
+   ``gk = b[0] / a[0]``.
+2. Through v0.2.1, ``nlft_forward`` omitted the complex conjugation when
+   updating reversed coefficients (``a_new[m] -= conj(g) * b[j]`` and
+   ``b_new[m] += g * a[j]``), returning ``(a(1/z), b(z)) = (conj(a*), b)``
+   instead of ``(a*(z), b(z))``.  That coincided with ``(a*, b)`` for real
+   or phase-locked ``gamma`` but caused ``O(|gamma|^2)`` roundtrip error on
+   general complex ``gamma`` with independent phases.  Fixing both updates
+   to ``- g * conj(b_prev[::-1])`` and ``+ g * conj(a_prev[::-1])`` restores
+   machine-precision roundtrips for general complex ``gamma`` whenever
+   ``a*(z)`` is well-conditioned (outer).
 """
 
 from __future__ import annotations
@@ -54,7 +72,7 @@ __all__ = [
 
 
 def nlft_forward(gamma, n=None, trim=False):
-    """Forward NLFT: ``gamma -> (a(z), b(z))``.
+    """Forward NLFT: ``gamma -> (a*(z), b(z))``.
 
     Parameters
     ----------
@@ -63,89 +81,71 @@ def nlft_forward(gamma, n=None, trim=False):
         allowed; the transform normalizes each Blaschke factor.
     n : int or None, default None
         Requested output length.  ``None`` -> ``len(gamma)`` (no tail
-        trimming; the returned ``a, b`` are truncated to exactly ``n``
-        coefficients, which is the length the inverse transform needs).
+        trimming; the returned ``a, b`` have exactly ``n`` coefficients
+        in non-negative powers of ``z``).
         If ``n > len(gamma)`` the input is zero-padded first (trivial
         Blaschke layers); if ``n < len(gamma)`` only the first ``n``
         coefficients are transformed.
     trim : bool, default False
-        Preserve the legacy tail-trimming behaviour: coefficients with
-        magnitude ``< 1e-15`` are popped from the end, so the returned
-        arrays may be *shorter* than ``n``.  Default ``False`` keeps the
-        requested length (behaviour change vs ``v0.1.0``, see changelog).
+        Preserve the legacy tail-trimming behaviour: trailing coefficients
+        with magnitude ``< 1e-15`` are trimmed (down to a minimum length
+        of 1), so the returned arrays may be *shorter* than ``n``.
+        Default ``False`` keeps the requested length.
 
     Returns
     -------
     a, b : ndarray (complex)
-        Laurent/polynomial coefficients of the first column of the
-        product ``F(z) = prod_k Theta_k(z)``, length ``n`` unless
-        ``trim=True`` (then possibly shorter).
+        Polynomial coefficients of ``(a*(z), b(z))`` from
+        ``F(z) = prod_k Theta_k(z) = [[a(z), b(z)], [-b*(z), a*(z)]]``,
+        ordered by non-negative powers ``z^0, ..., z^{n-1}``, length ``n``
+        unless ``trim=True`` (then possibly shorter).
     """
     gamma = np.asarray(gamma, dtype=complex)
     if n is None:
         n = len(gamma)
     if n < 0:
         raise ValueError(f"n must be >= 0, got {n}")
+    if n == 0:
+        return np.array([], dtype=complex), np.array([], dtype=complex)
     if n > len(gamma):
         gamma = np.pad(gamma, (0, n - len(gamma)))  # trivial layers
     elif n < len(gamma):
         gamma = gamma[:n]
 
-    a = [1.0 + 0j]
-    b = [0j]
+    a = np.zeros(n, dtype=complex)
+    b = np.zeros(n, dtype=complex)
+    a[0] = 1.0 + 0j
 
     for k in range(n):
         g = gamma[k]
-        d = np.sqrt(1 + np.abs(g) ** 2)
+        d = np.sqrt(1.0 + np.abs(g) ** 2)
+        a_prev = a[: k + 1].copy()
+        b_prev = b[: k + 1].copy()
+        # m = k - j for j = 0..k corresponds to reversed slice [k::-1].
+        a[: k + 1] = (a_prev - g * np.conj(b_prev[::-1])) / d
+        b[: k + 1] = (b_prev + g * np.conj(a_prev[::-1])) / d
 
-        new_a_len = max(len(a), len(b) + k)
-        new_b_len = max(len(b), len(a) + k)
+    if trim:
+        end_a = n
+        while end_a > 1 and np.abs(a[end_a - 1]) < 1e-15:
+            end_a -= 1
+        end_b = n
+        while end_b > 1 and np.abs(b[end_b - 1]) < 1e-15:
+            end_b -= 1
+        return a[:end_a], b[:end_b]
 
-        a_new = [0j] * new_a_len
-        b_new = [0j] * new_b_len
-
-        for j in range(len(a)):
-            a_new[j] = a[j]
-        for j in range(len(b)):
-            m = k - j
-            if 0 <= m < new_a_len:
-                a_new[m] -= np.conj(g) * b[j]
-
-        for j in range(len(b)):
-            b_new[j] = b[j]
-        for j in range(len(a)):
-            m = k - j
-            if 0 <= m < new_b_len:
-                b_new[m] += g * a[j]
-
-        a = [c / d for c in a_new]
-        b = [c / d for c in b_new]
-
-        if trim:
-            while len(a) > 1 and np.abs(a[-1]) < 1e-15:
-                a.pop()
-            while len(b) > 1 and np.abs(b[-1]) < 1e-15:
-                b.pop()
-
-    a = np.array(a)
-    b = np.array(b)
-    if not trim:
-        # the raw (un-trimmed) coefficient arrays grow to O(n^2) length;
-        # the inverse transform only consumes the first n coefficients
-        # (b is degree <= n-1), so truncate to the requested length.
-        a = a[:n]
-        b = b[:n]
     return a, b
 
 
 def inverse_nlft(a, b, n=None):
-    """Inverse NLFT via layer stripping: ``(a(z), b(z)) -> gamma``.
+    """Inverse NLFT via layer stripping: ``(a*(z), b(z)) -> gamma``.
 
     Parameters
     ----------
     a, b : array_like (complex)
-        Coefficients of the first column of the NLFT product
-        ``(a(z), b(z))`` as returned by :func:`nlft_forward`.
+        Polynomial coefficients of ``(a*(z), b(z))`` ordered by
+        non-negative powers ``z^0, ..., z^{n-1}``, as returned by
+        :func:`nlft_forward`.
     n : int or None, default None
         Number of layers to recover.  ``None`` -> ``len(b)`` (legacy
         behaviour).  The inputs are zero-padded / truncated to length
@@ -213,12 +213,14 @@ def inverse_nlft(a, b, n=None):
 def _phase_locked(gamma, tol=1e-10):
     """True if all ``gamma_k`` share a common phase w.r.t. the real axis.
 
-    The layer-stripping inverse is the *exact algebraic inverse* of the
-    forward transform precisely under this condition (SU(2) recursion
-    with a fixed real-axis phase reference).  When it fails — general
-    complex gamma with layer-independent phases — the roundtrip is lossy
-    at ``O(|gamma|^2)`` even in arbitrary-precision arithmetic
-    (see ``docs/complex_gamma_diagnosis.md``).
+    Retained for backward compatibility and phase-lock inspection.  Prior
+    to the ``nlft_forward`` complex-conjugation fix, ``nlft_forward``
+    omitted conjugation on reversed updates so only phase-locked ``gamma``
+    roundtripped accurately.  After the fix, ``inverse_nlft(a*, b)`` is
+    the exact algebraic inverse for general complex ``gamma`` as well;
+    numerical instability in floating point occurs only when ``a*(z)``
+    violates the outer condition (zeros inside or near the unit disk,
+    see Ni et al., arXiv:2505.12615v2, Theorem 5.5).
 
     Checks, in order (each is O(n)):
 
@@ -231,8 +233,7 @@ def _phase_locked(gamma, tol=1e-10):
        -> ``True``.  Implemented via the doubled angle (``angle(gamma^2)``)
        so that opposite signs (a ``pi`` jump) coincide; this covers
        common-phase complex ``r*e^{i*theta}`` *and* proportional-
-       imaginary ``real*(1 + i*eps)`` gamma (mixed signs included), both
-       of which roundtrip at machine precision.
+       imaginary ``real*(1 + i*eps)`` gamma (mixed signs included).
 
     Parameters
     ----------
@@ -262,25 +263,24 @@ def _phase_locked(gamma, tol=1e-10):
 
 
 def _est_roundtrip_error(gamma):
-    """Conservative expected roundtrip-error magnitude for non-locked
-    complex gamma: ``~O(|gamma|^2)``, i.e. ``min(1, 2*max|gamma|^2)``.
+    """Legacy conservative ``O(|gamma|^2)`` estimate: ``min(1, 2*max|gamma|^2)``.
 
-    Measured data (see docs/complex_gamma_diagnosis.md): |gamma| 0.05 ->
-    7.3e-4, 0.1 -> 2.3e-3, 0.2 -> 9.0e-3, 0.3 -> 4.1e-2, 0.5 -> 0.48,
-    0.8 -> 0.71.  ``2*max|gamma|^2`` stays at or above all measured
-    values, so it is a safe order-of-magnitude upper estimate.
+    Retained for backward compatibility.  This heuristic estimated the
+    pre-fix ``nlft_forward`` conjugation mismatch for non-phase-locked
+    complex ``gamma``; after the conjugation fix, layer stripping is
+    exact in exact arithmetic and actual floating-point error depends on
+    the outer margin of ``a*(z)`` rather than ``_phase_locked(gamma)``.
     """
     gmax = float(np.max(np.abs(np.asarray(gamma, dtype=complex))))
     return min(1.0, 2.0 * gmax * gmax)
 
 
 _WARN_MSG = (
-    "{fn}: complex gamma with independent phases is lossy for the "
-    "layer-stripping inverse (est. error ~ O(|gamma|^2), est. ~{est:.1e}, "
-    "measured up to ~1e-1). Machine precision is guaranteed only for real "
-    "gamma / Bessel (standard QSP). Stable inverse NLFT for general "
-    "complex gamma is tracked as milestone M3 (Ni et al. 2025, "
-    "arXiv:2505.12615)."
+    "{fn}: roundtrip error {err:.2e} indicates numerical ill-conditioning "
+    "in layer stripping (likely non-outer a*(z) with zeros inside/near the "
+    "unit disk or large ||gamma||). Per Ni et al. (arXiv:2505.12615v2, "
+    "Theorem 5.5), layer stripping is provably stable when a*(z) has no "
+    "zeros in the closed unit disk."
 )
 
 
@@ -293,9 +293,11 @@ def verify_roundtrip(gamma, verbose=False, return_info=False):
     verbose : bool, default False
         Print original / recovered / error.
     return_info : bool, default False
-        Also return a diagnostics dict.  For general complex gamma
-        (phase-independent) it contains ``{'complex_unstable': True,
-        'est_error': <float>}`` and a :class:`RuntimeWarning` is issued.
+        Also return a diagnostics dict.  When the measured roundtrip error
+        exceeds ``1e-8`` (indicating floating-point ill-conditioning such
+        as non-outer ``a*(z)``), it contains ``{'ill_conditioned': True,
+        'measured_error': <float>}`` and a :class:`RuntimeWarning` is
+        issued; otherwise ``info`` is ``{}``.
 
     Returns
     -------
@@ -307,15 +309,26 @@ def verify_roundtrip(gamma, verbose=False, return_info=False):
     """
     gamma = np.asarray(gamma, dtype=complex)
     n = len(gamma)
+    if n == 0:
+        gamma_rec = np.array([], dtype=complex)
+        err = 0.0
+        info = {}
+        if verbose:
+            print(f"Original:  {gamma}")
+            print(f"Recovered: {gamma_rec}")
+            print(f"Error:     {err:.2e}")
+        if return_info:
+            return err, gamma_rec, info
+        return err, gamma_rec
+
     a, b = nlft_forward(gamma, n=n, trim=False)
     gamma_rec = inverse_nlft(a, b, n=n)
-    err = np.max(np.abs(gamma - gamma_rec))
+    err = float(np.max(np.abs(gamma - gamma_rec)))
     info = {}
-    if not _phase_locked(gamma):
-        est = _est_roundtrip_error(gamma)
-        info = {"complex_unstable": True, "est_error": est}
+    if not np.isfinite(err) or err > 1e-8:
+        info = {"ill_conditioned": True, "measured_error": err}
         warnings.warn(
-            _WARN_MSG.format(fn="verify_roundtrip", est=est),
+            _WARN_MSG.format(fn="verify_roundtrip", err=err),
             RuntimeWarning,
             stacklevel=2,
         )

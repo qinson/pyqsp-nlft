@@ -45,33 +45,33 @@ phi_bfgs, info2 = qspnlft.find_phases("hamiltonian", degree=8, method="bessel_lb
 phi_big = qspnlft.find_phases("hamiltonian", degree=16, method="bessel_lbfgs", tau=8.0, normalized=True)
 ```
 
-**精度边界**（详见 README Precision statement）：
-- 实 γ / Bessel 场景：机器精度 1e-15~1e-19
-- Prony d≤96：机器精度；d≤160：声明支持；d>160：抛 UserWarning（迭代式 solver 在 v0.3 路线图）
-- 一般复 γ：~1e-2 有损（O(|γ|²)），触发 warning，不声明精度
+**精度边界**（详见 README Precision statement 与 [literature_survey.md](literature_survey.md)）：
+- 实 γ / Bessel / 一般复 γ（`a*(z)` 满足外函数条件）：机器精度 ~1e-13~1e-19
+- Prony d≤96：机器精度；d≤160：声明支持；d>160：抛 UserWarning（v0.3 建议转向 Weiss + INLFFT / Half Cholesky）
+- 非外函数 / 大范数 γ（实或复）：浮点病态误差放大，触发 `RuntimeWarning`
 
 ---
 
 ## P1 正逆 NLFT 变换（`qspnlft.nlft`）
 
 ### `nlft_forward(gamma, n=None, trim=False)`
-SU(2) NLFT 正变换：系数序列 γ → 频率系数 (a, b)。
+SU(2) NLFT 正变换：系数序列 `γ -> (a*(z), b(z))`（均为 `z^0..z^{n-1}` 正幂多项式）。
 
 | 参数 | 说明 |
 |------|------|
 | `gamma` | 系数序列（实或复） |
-| `n=None` | 显式长度；None 时默认 len(gamma) |
-| `trim=False` | 是否裁剪 |系数|<1e-15 的尾部（默认 False 保长度） |
+| `n=None` | 显式长度；None 时默认 `len(gamma)`（`n=0` 返回空复数组） |
+| `trim=False` | 是否裁剪尾部 `|系数|<1e-15`（默认 False 保长度，最少保留 1 项） |
 
-返回 `(a, b)`。⚠️ 无 pop 的原生系数数组是 O(n²) 长，内部按 `a[:n], b[:n]` 截断。
+返回 `(a, b)`（即 `(a*(z), b(z))`，已向量化为 $O(n^2)$）。
 
 ### `inverse_nlft(a, b, n=None)`
-逆变换：频率系数 → 系数序列。补零 padding 到请求长度 `n`。
-**精度边界**：实 γ / Bessel / 公共相位复 γ → 机器精度；一般复 γ（相位独立）→ 有损 ~O(|γ|²)。
+逆变换：`(a*(z), b(z)) -> γ`。补零/截断到请求长度 `n`。
+**精度边界**：修复 `nlft_forward` 复数共轭后，实 γ、Bessel、公共相位复 γ 及满足外函数条件的一般复 γ 均可达到机器精度；仅当 `a*(z)` 在闭单位圆盘内有零点（如超大 `||γ||`）时出现浮点病态误差放大（实、复皆然，见 Ni et al. `arXiv:2505.12615v2` Theorem 5.5）。
 
 ### `verify_roundtrip(gamma, verbose=False, return_info=False)`
-正逆变换 roundtrip 校验。复 γ 相位独立时触发 `UserWarning` 并返回
-`info={'complex_unstable': True, 'est_error': ...}`。
+正逆变换 roundtrip 校验。当实测误差 `> 1e-8` 或非有限值时触发 `RuntimeWarning` 并返回
+`info={'ill_conditioned': True, 'measured_error': err}`；否则 `info={}`。
 
 ---
 
@@ -118,7 +118,7 @@ d>160 抛 UserWarning。`eps` 正则化分支（Tikhonov，`εI+HᵀH`）仅大 
 - `make_b_coeffs(d, seed=42, parity='even')`：随机 b 系数（Ying 协议）
 - `fourier_coeffs_g(ca, b_coeffs, n_coeffs, parity='even')`：g 的 Fourier 系数
 - `build_pr(ca, b_coeffs, m, d, n_alpha_pts=4096, parity='even')`：构建 P/R 矩阵
-- `layer_stripping_ying(p, r, d)`：层剥离递推（复 γ 相位独立时有损，见 docs/complex_gamma_diagnosis.md）
+- `layer_stripping_ying(p, r, d)`：Ying2022 层剥离递推
 
 ---
 
@@ -132,7 +132,7 @@ d>160 抛 UserWarning。`eps` 正则化分支（Tikhonov，`εI+HᵀH`）仅大 
 - `verify_phases(phi, tau, d, parity, n_pts=400, scale=1.0)`：相位序列误差校验
 - `verify_qsp_phases(phi, tau, d, parity='even', n_pts=400, scale=1.0)`：QSP 响应校验
 - `check_unitarity(phi, n_pts=400)`：酉性偏差校验（~1e-15）
-- `_phase_locked(gamma, tol=1e-10)`：复 γ 相位锁定检测（O(n)）
+- `_phase_locked(gamma, tol=1e-10)`：复 γ 相位锁定检测（兼容保留，O(n)）
 
 ---
 
@@ -145,5 +145,5 @@ d>160 抛 UserWarning。`eps` 正则化分支（Tikhonov，`εI+HᵀH`）仅大 
 ## 相关文档
 - [README.md](../README.md)：安装、快速上手、精度声明、门约定
 - [tutorial.md](tutorial.md)：5 分钟上手
-- [complex_gamma_diagnosis.md](complex_gamma_diagnosis.md)：复 γ 问题根因与 Ni2025 修复路径
+- [literature_survey.md](literature_survey.md)：2017–2026 文献调研、复数共轭修复验证与路线图
 - notebooks/：01 快速上手、02 Hamiltonian 模拟、03 Qiskit 集成

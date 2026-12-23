@@ -151,21 +151,16 @@ def test_est_roundtrip_error_scale():
 # ----------------------------------------------------------------------
 # 1.4 Warning + info
 # ----------------------------------------------------------------------
-def test_complex_independent_warns_with_info():
+def test_complex_independent_machine_precision_no_warning():
     rng = np.random.default_rng(3)
     g = rng.uniform(-0.5, 0.5, 6) * np.exp(1j * rng.uniform(0, 2 * np.pi, 6))
     with warnings.catch_warnings(record=True) as w:
         warnings.simplefilter("always")
         err, gamma_rec, info = verify_roundtrip(g, return_info=True)
-    assert len(w) == 1, f"expected exactly 1 warning, got {len(w)}"
-    assert issubclass(w[0].category, RuntimeWarning)
-    assert info["complex_unstable"] is True
-    # est_error ~ O(|gamma|^2) must be a sane order-of-magnitude bound:
-    # same decade as (or above) the measured error
-    assert info["est_error"] >= err * 0.1, (
-        f"est_error {info['est_error']:.2e} not a safe bound for measured {err:.2e}"
-    )
+    assert len(w) == 0, f"expected no warning, got {len(w)}"
+    assert info == {}
     assert len(gamma_rec) == len(g)
+    assert err < 1e-14, f"complex roundtrip error too large: {err:.2e}"
 
 
 def test_real_gamma_no_warning():
@@ -188,15 +183,96 @@ def test_common_phase_complex_no_warning():
     assert err < 1e-14
 
 
-def test_legacy_complex_roundtrip_value_unchanged():
-    """v0.1.0 pinned value: general complex gamma roundtrip is lossy at
-    8.443e-02; the fix must not silently change the numerics."""
+def test_complex_roundtrip_conjugation_fix():
+    """Previously pinned at 8.443e-02 due to missing conjugation in
+    ``nlft_forward``; now recovers at machine precision (<1e-14)."""
     gamma = np.array([0.5 + 0.1j, 0.3 - 0.2j, -0.2 + 0.4j, 0.1 - 0.3j])
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
         err, gamma_rec = verify_roundtrip(gamma)
+    assert len(w) == 0
     assert len(gamma_rec) == 4
-    assert abs(err - 8.443e-02) < 1e-4, f"behavior drift: {err:.3e}"
+    assert err < 1e-14, f"conjugation fix failed: {err:.3e}"
+
+
+def test_nlft_forward_matches_direct_su2_product_complex():
+    """``nlft_forward(gamma)`` must match (a*(z), b(z)) from the direct
+    2x2 SU(2) matrix product on the unit circle and satisfy unitarity."""
+    rng = np.random.default_rng(11)
+    z = np.exp(1j * np.linspace(0, 2 * np.pi, 512, endpoint=False))
+    for n in (2, 5, 12):
+        gamma = rng.normal(0, 0.3, n) + 1j * rng.normal(0, 0.3, n)
+        a_star, b = nlft_forward(gamma)
+        F = np.zeros((len(z), 2, 2), dtype=complex)
+        F[:, 0, 0] = 1.0
+        F[:, 1, 1] = 1.0
+        for k, g in enumerate(gamma):
+            d = np.sqrt(1.0 + np.abs(g) ** 2)
+            zk = z ** k
+            M = np.zeros((len(z), 2, 2), dtype=complex)
+            M[:, 0, 0] = 1.0 / d
+            M[:, 0, 1] = (g * zk) / d
+            M[:, 1, 0] = (-np.conj(g) / zk) / d
+            M[:, 1, 1] = 1.0 / d
+            F = F @ M
+        a_vals = np.polyval(a_star[::-1], z)
+        b_vals = np.polyval(b[::-1], z)
+        assert np.max(np.abs(a_vals - F[:, 1, 1])) < 1e-14
+        assert np.max(np.abs(b_vals - F[:, 0, 1])) < 1e-14
+        assert np.max(np.abs(np.abs(a_vals) ** 2 + np.abs(b_vals) ** 2 - 1.0)) < 1e-14
+
+
+def test_complex_roundtrip_sweep():
+    """Independent-phase complex gamma roundtrips cleanly across magnitudes
+    and lengths."""
+    for scale in (0.05, 0.2, 0.5, 0.8):
+        for n in (4, 10, 20):
+            rng = np.random.default_rng(123)
+            g = scale * np.exp(1j * rng.uniform(0, 2 * np.pi, n))
+            err, gamma_rec = verify_roundtrip(g)
+            assert len(gamma_rec) == n
+            assert err < 1e-12, f"|g|={scale}, n={n}: err={err:.2e}"
+
+
+def test_complex_trim_and_explicit_n():
+    """trim=True, n < len(gamma), n > len(gamma), and n == 0 work cleanly
+    for complex gamma."""
+    g = np.array([0.4 + 0.1j, -0.2 + 0.3j, 0.1 - 0.1j, 0.0, 0.0])
+    a_t, b_t = nlft_forward(g, trim=True)
+    assert len(a_t) <= len(g) and len(b_t) <= len(g)
+    rec_t = inverse_nlft(a_t, b_t, n=len(g))
+    assert len(rec_t) == len(g)
+    assert np.max(np.abs(g - rec_t)) < 1e-14
+
+    a_short, b_short = nlft_forward(g, n=3)
+    assert len(a_short) == 3 and len(b_short) == 3
+    assert np.max(np.abs(g[:3] - inverse_nlft(a_short, b_short, n=3))) < 1e-14
+
+    a_long, b_long = nlft_forward(g[:3], n=6)
+    assert len(a_long) == 6 and len(b_long) == 6
+    expected = np.pad(g[:3], (0, 3))
+    assert np.max(np.abs(expected - inverse_nlft(a_long, b_long, n=6))) < 1e-14
+
+    a0, b0 = nlft_forward([], n=0)
+    assert len(a0) == 0 and len(b0) == 0
+    err0, rec0, info0 = verify_roundtrip([], return_info=True)
+    assert err0 == 0.0 and len(rec0) == 0 and info0 == {}
+
+
+def test_ill_conditioned_non_outer_warns():
+    """Strongly non-outer / large-norm sequence triggers RuntimeWarning and
+    reports ill_conditioned diagnostics."""
+    rng = np.random.default_rng(42)
+    g = rng.normal(0, 0.8, 50) + 1j * rng.normal(0, 0.8, 50)
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        err, gamma_rec, info = verify_roundtrip(g, return_info=True)
+    assert len(w) == 1, f"expected 1 RuntimeWarning, got {len(w)}"
+    assert issubclass(w[0].category, RuntimeWarning)
+    assert info["ill_conditioned"] is True
+    assert info["measured_error"] == err
+    assert err > 1e-8
+    assert len(gamma_rec) == len(g)
 
 
 # ----------------------------------------------------------------------
