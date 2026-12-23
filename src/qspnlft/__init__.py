@@ -87,7 +87,7 @@ from .inlfft import (
     gqsp_hamiltonian_phases,
 )
 
-__version__ = "0.2.1"
+__version__ = "0.3.0"
 
 __all__ = [
     "find_phases",

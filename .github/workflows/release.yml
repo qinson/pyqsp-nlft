@@ -1,0 +1,63 @@
+name: Release
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Git tag to build and attach to its GitHub Release (e.g. v0.3.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build & upload release assets
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Resolve release tag
+        id: tag
+        shell: bash
+        run: |
+          tag="${{ github.event.release.tag_name || github.event.inputs.tag }}"
+          if [[ -z "${tag}" ]]; then
+            echo "Error: could not determine release tag." >&2
+            exit 1
+          fi
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.tag.outputs.tag }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install build and test tools
+        run: pip install build twine pytest
+
+      - name: Build wheel and sdist
+        run: |
+          python -m build
+          twine check dist/*
+
+      - name: Install and verify wheel outside repository
+        working-directory: /tmp
+        run: |
+          pip install "${{ github.workspace }}"/dist/*.whl
+          python -c "import pathlib, qspnlft; p = pathlib.Path(qspnlft.__file__); assert 'site-packages' in str(p), p; print('Verified wheel:', qspnlft.__version__, p)"
+
+      - name: Run smoke/core tests against installed wheel
+        run: python -m pytest tests/test_smoke.py tests/test_inlfft.py tests/test_targets.py -q
+
+      - name: Upload assets to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload "${{ steps.tag.outputs.tag }}" dist/* --clobber --repo "${{ github.repository }}"

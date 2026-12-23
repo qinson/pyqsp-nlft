@@ -1,6 +1,6 @@
 # pyqsp-nlft API Reference
 
-> pyqsp-nlft · QSP / QSVT / GQSP 相位求解引擎（基于 SU(2) NLFT 框架）
+> pyqsp-nlft v0.3.0 · QSP / QSVT / GQSP 相位求解引擎（基于 SU(2) NLFT 框架）
 
 ## 统一入口（推荐）
 
