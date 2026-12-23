@@ -177,7 +177,9 @@ for `d < 160` passing `eps=` is bit-identical to plain SVD.
 
 ## Changelog
 
-### Unreleased (QSVT targets, INLFFT & GQSP)
+See full history in [CHANGELOG.md](CHANGELOG.md).
+
+### v0.3.0 (2026-12-23) — Weiss FFT + INLFFT, GQSP & QSVT target library
 
 - **Weiss FFT + complex INLFFT (`qspnlft.inlfft`)**：新增 `nlft_forward_fast`,
   `inverse_nlft_fast`, `weiss_complementary`, `qsp_response_fast`,
